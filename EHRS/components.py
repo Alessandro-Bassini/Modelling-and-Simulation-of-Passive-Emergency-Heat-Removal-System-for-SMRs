@@ -78,7 +78,7 @@ def model_orifice(input_state):
     velocity = m_dot_in / (rho_in * Area)
     Re = (rho_in * velocity * D_pipe) / mu_in if (mu_in and mu_in > 0) else 0
 
-    f = 0.046 * (Re**(-0.2)) if Re > 0 else 0
+    f = 0.184 * (Re**(-0.2)) if Re > 0 else 0  # Darcy (McAdams) = 4 x Fanning 0.046
     dP_dist = f * (L / D_pipe) * (rho_in * velocity**2 / 2)
 
     K_orif = 38.38 * (1 - math.exp(-Re / 728.8)) if Re > 0 else 0
@@ -402,8 +402,8 @@ def model_generic_elbow(input_state, L, Angle, name="Elbow"):
         mu_mix  = props_in['mu']
         phi_2 = 1.0
     else: 
-        rho_l = getattr(props_in, 'rho_l', 820.0)
-        rho_v = getattr(props_in, 'rho_v', 14.0)
+        rho_l = (props_in.get('rho_l') or 820.0)
+        rho_v = (props_in.get('rho_v') or 14.0)
         sigma = 0.03
         
         G = m_dot / Area
@@ -426,8 +426,8 @@ def model_generic_elbow(input_state, L, Angle, name="Elbow"):
         
         rho_mix = alpha * rho_v + (1 - alpha) * rho_l
         
-        mu_l = getattr(props_in, 'mu_l', 1.1e-4)
-        mu_v = getattr(props_in, 'mu_v', 1.8e-5)
+        mu_l = (props_in.get('mu_l') or 1.1e-4)
+        mu_v = (props_in.get('mu_v') or 1.8e-5)
         mu_mix = 1 / (x_in/mu_v + (1-x_in)/mu_l)
         
         phi_2 = 1.0 + x_in * (rho_l / rho_v - 1.0)
@@ -439,7 +439,7 @@ def model_generic_elbow(input_state, L, Angle, name="Elbow"):
     else:
         Re = 0
 
-    if Re > 1000:
+    if Re > 2300:
         f = 0.316 * (Re**(-0.25))
     elif Re > 0:
         f = 64.0 / Re
@@ -461,13 +461,18 @@ def model_generic_elbow(input_state, L, Angle, name="Elbow"):
     else:
         K_bend = 0.0
 
-    dyn_head = (rho_mix * velocity**2 / 2)
+    # Homogeneous two-phase multiplier applies to the liquid-only dynamic head
+    # (G^2 / 2 rho_l); in single phase rho_l_ref = rho_mix and phi_2 = 1.
+    G = m_dot / Area
+    rho_l_ref = rho_l if 0 < x_in < 1 else rho_mix
+    dyn_head = G**2 / (2 * rho_l_ref)
     dP_wall_friction = f * (L / D_pipe) * dyn_head
     dP_bend_loss = K_bend * dyn_head
     dP_frict_total = (dP_wall_friction + dP_bend_loss) * phi_2
 
-    if abs(Angle - 90.0) < 5.0:
-        delta_z = L / (math.pi / 2.0)
+    if abs(abs(Angle) - 90.0) < 5.0:
+        # 90 deg bend of arc length L: vertical change = bend radius = L/(pi/2)
+        delta_z = math.copysign(L / (math.pi / 2.0), Angle)
     else:
         delta_z = L * math.sin(math.radians(Angle))
 
@@ -750,8 +755,8 @@ def model_siphon(input_state):
     else: 
         rho_l = 820.0; rho_v = 14.0 
         if wp._use_lib:
-             rho_l = getattr(props_in, 'rho_l', 820.0)
-             rho_v = getattr(props_in, 'rho_v', 14.0)
+             rho_l = (props_in.get('rho_l') or 820.0)
+             rho_v = (props_in.get('rho_v') or 14.0)
         sigma = 0.03
         G = m_dot / Area
         j_g = (x_in * G) / rho_v
@@ -767,12 +772,13 @@ def model_siphon(input_state):
         rho_mix = alpha * rho_v + (1 - alpha) * rho_l
         mu_l = 1.1e-4; mu_v = 1.8e-5
         if wp._use_lib:
-            mu_l = getattr(props_in, 'mu_l', mu_l)
-            mu_v = getattr(props_in, 'mu_v', mu_v)
+            mu_l = (props_in.get('mu_l') or mu_l)
+            mu_v = (props_in.get('mu_v') or mu_v)
         mu_mix = 1 / (x_in/mu_v + (1-x_in)/mu_l)
         phi_2 = 1.0 + x_in * (rho_l / rho_v - 1.0)
 
     velocity = m_dot / (rho_mix * Area)
+    G_mass = m_dot / Area
     if mu_mix is not None and mu_mix > 0:
         Re = (rho_mix * velocity * D_pipe) / mu_mix
     else:
@@ -783,7 +789,8 @@ def model_siphon(input_state):
     else:
         f = 0
 
-    dP_frict = f * (L / D_pipe) * (rho_mix * velocity**2 / 2) * phi_2
+    rho_l_ref = rho_l if 0 < x_in < 1 else rho_mix
+    dP_frict = f * (L / D_pipe) * (G_mass**2 / (2 * rho_l_ref)) * phi_2
     dP_grav = 0.0
     dP_total = dP_frict + dP_grav
 
@@ -847,6 +854,7 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
     
     print(f"DEBUG: Condenser (Wall Active). P_in={P_in/1000:.1f} kPa")
     
+    node_mass = 0.0
     for i in range(N_NODES):
         props = wp.get_properties(P_curr, h_curr)
         if props is None: break
@@ -866,7 +874,7 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
             cp_g = props['cp'] * 1000 if props['cp'] else props['cp_v'] * 1000
             Re = (G * D_in) / mu_g
             Pr = (cp_g * mu_g) / k_g
-            Nu = 0.023 * Re*0.8 * Pr*0.4
+            Nu = 0.023 * Re**0.8 * Pr**0.4
             h_int_base = Nu * k_g / D_in
             
         elif x <= 0.001: 
@@ -876,7 +884,7 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
             cp_l = props['cp'] * 1000 if props['cp'] else props['cp_l'] * 1000
             Re = (G * D_in) / mu_l
             Pr = (cp_l * mu_l) / k_l
-            Nu = 0.023 * Re*0.8 * Pr*0.3 
+            Nu = 0.023 * Re**0.8 * Pr**0.3 
             h_int_base = Nu * k_l / D_in * 3.0 
             
         else: 
@@ -888,9 +896,9 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
             Re_lo = (G * D_in) / mu_l
             Pr_l  = (cp_l * mu_l) / k_l
             
-            h_LO = 0.023 * (Re_lo*0.8) * (Pr_l*0.4) * (k_l / D_in)
+            h_LO = 0.023 * (Re_lo**0.8) * (Pr_l**0.4) * (k_l / D_in)
             x_safe = max(0.001, min(0.999, x))
-            Z = (1 - x_safe)*0.8 + (3.8 * x_safe*0.76 * (1 - x_safe)*0.04) / (P_reduced*0.38)
+            Z = (1 - x_safe)**0.8 + (3.8 * x_safe**0.76 * (1 - x_safe)**0.04) / (P_reduced**0.38)
             
             h_int_base = h_LO * Z * tuning_factor_int
 
@@ -908,6 +916,23 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
         valid_nodes += 1
         
         h_new = h_curr - (dQ / m_dot)
+
+        if mode == "Condensing" and h_new < props['h_l']:
+            # Condensation ends inside this node: split the node at saturated
+            # liquid so the outlet enthalpy varies continuously with the inputs
+            # (otherwise it jumps when the end of condensation moves by a node).
+            h_sat_l = props['h_l']
+            frac_cond = (h_curr - h_sat_l) / (h_curr - h_new)
+            p_sat = wp.get_properties(P_curr, h_sat_l)
+            mu_s = p_sat['mu_l']; k_s = p_sat['k_l']; cp_s = p_sat['cp_l'] * 1000
+            Re_s = (G * D_in) / mu_s
+            Pr_s = (cp_s * mu_s) / k_s
+            h_sub = 0.023 * Re_s**0.8 * Pr_s**0.3 * k_s / D_in * 3.0  # same as "Subcooled" mode
+            R_sub = 1.0 / (h_sub * Area_surf_node) + R_val_wall + R_val_ext
+            dQ_sub = (T_fluid - (T_pool_C + 273.15)) / R_sub * (1.0 - frac_cond)
+            dQ = m_dot * (h_curr - h_sat_l) + dQ_sub
+            h_new = h_curr - (dQ / m_dot)
+
         total_Q_removed += dQ
         
         dP_frict = 0.0
@@ -929,6 +954,7 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
             dP_frict = f * (dL/D_in) * (G**2 / (2 * rho_curr))
 
         dP_grav = rho_grav * 9.81 * dz_node 
+        node_mass += rho_grav * Area_flow * dL
         P_new = P_curr - dP_frict - dP_grav
         
         h_curr = h_new
@@ -943,7 +969,7 @@ def model_condenser_detailed(input_state, T_pool_C=100.0):
         R_sum = avg_R_int + avg_R_wall + avg_R_ext
 
     comp_vol = Area_flow * L
-    comp_mass = (wp.get_properties(P_in, h_in)['rho'] + props_out['rho'])/2 * comp_vol
+    comp_mass = node_mass  # node-by-node integral (was inlet/outlet average)
 
     print_component_report("Condenser Final", 
                            T_pool_C+273.15 + 99.8, props_out['T_K'],
@@ -999,6 +1025,7 @@ def model_vertical_downcomer_a(input_state, T_amb_C=25.0):
     
     print(f"DEBUG: Start Downcomer A. P_in={P_in/1000:.1f} kPa, T_in={T_in_K_display-273.15:.2f} C")
     
+    node_mass = 0.0
     for i in range(N_NODES):
         props = wp.get_properties(P_curr, h_curr)
         if props is None: break
@@ -1029,6 +1056,7 @@ def model_vertical_downcomer_a(input_state, T_amb_C=25.0):
             rho_grav = 1.0 / (x/props['rho_v'] + (1-x)/props['rho_l'])
 
         dP_grav = - rho_grav * 9.81 * dz_node
+        node_mass += rho_grav * Area_flow * dL
         P_new = P_curr + dP_grav - dP_frict
         
         h_curr = h_new
@@ -1037,7 +1065,7 @@ def model_vertical_downcomer_a(input_state, T_amb_C=25.0):
     props_out = wp.get_properties(P_curr, h_curr)
 
     comp_vol = Area_flow * L
-    comp_mass = (props_in['rho'] + props_out['rho'])/2 * comp_vol
+    comp_mass = node_mass  # node-by-node integral (was inlet/outlet average)
     
     print_component_report("Vertical Downcomer A", 
                            T_in_K_display, props_out['T_K'], 
@@ -1089,6 +1117,7 @@ def model_horizontal_downcomer(input_state, T_amb_C=25.0):
     
     print(f"DEBUG: Start Horiz. Downcomer. P_in={P_in/1000:.1f} kPa, T_in={T_in_K_display-273.15:.2f} C")
     
+    node_mass = 0.0
     for i in range(N_NODES):
         props = wp.get_properties(P_curr, h_curr)
         if props is None: break
@@ -1117,6 +1146,8 @@ def model_horizontal_downcomer(input_state, T_amb_C=25.0):
             dP_frict = (f_lo * (dL/D_in) * (G**2 / (2 * props['rho_l']))) * phi_sq
         
         dP_grav = 0.0
+        rho_node = rho if x <= 0.001 else 1.0 / (x/props['rho_v'] + (1-x)/props['rho_l'])
+        node_mass += rho_node * Area_flow * dL
         
         P_new = P_curr - dP_frict
         
@@ -1126,7 +1157,7 @@ def model_horizontal_downcomer(input_state, T_amb_C=25.0):
     props_out = wp.get_properties(P_curr, h_curr)
 
     comp_vol = Area_flow * L
-    comp_mass = (props_in['rho'] + props_out['rho'])/2 * comp_vol
+    comp_mass = node_mass  # node-by-node integral (was inlet/outlet average)
     
     print_component_report("Horizontal Downcomer", 
                            T_in_K_display, props_out['T_K'], 
@@ -1177,6 +1208,7 @@ def model_vertical_downcomer_b(input_state, T_amb_C=25.0):
     
     print(f"DEBUG: Start Downcomer B. P_in={P_in/1000:.1f} kPa")
     
+    node_mass = 0.0
     for i in range(N_NODES):
         props = wp.get_properties(P_curr, h_curr)
         if props is None: break
@@ -1206,6 +1238,7 @@ def model_vertical_downcomer_b(input_state, T_amb_C=25.0):
             rho_grav = 1.0 / (x/props['rho_v'] + (1-x)/props['rho_l'])
         
         dP_grav = - rho_grav * 9.81 * dz_node
+        node_mass += rho_grav * Area_flow * dL
         
         P_new = P_curr + dP_grav - dP_frict
         
@@ -1215,7 +1248,7 @@ def model_vertical_downcomer_b(input_state, T_amb_C=25.0):
     props_out = wp.get_properties(P_curr, h_curr)
     
     comp_vol = Area_flow * L
-    comp_mass = (props_in['rho'] + props_out['rho'])/2 * comp_vol
+    comp_mass = node_mass  # node-by-node integral (was inlet/outlet average)
 
     print_component_report("Vertical Downcomer B (-85°)", 
                            T_in_K_display, props_out['T_K'], 
