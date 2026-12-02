@@ -49,6 +49,25 @@ Le equazioni del modello erano corrette, ma i residui avevano due salti, e nessu
 
 La temperatura d'ingresso è riprodotta entro 1,2 °C. La portata è sottostimata del 17 % e la pressione di circa 105 kPa. I fattori di taratura (1,8 sull'elica, ×12 e ×3 sul condensatore, U delle perdite) erano stati scelti sul codice con i bug, quindi vanno ritarati.
 
+## Prova #29: FR 0,31, flusso oscillante
+
+Il modello è stato eseguito partendo dalle condizioni sperimentali di ciascuna prova, con il filling ratio corrispondente.
+
+| Prova | FR | | Portata [kg/s] | P ingresso [kPa] | T ingresso [°C] | Anello chiuso? |
+|---|---|---|---|---|---|---|
+| #03 | 0,49 | sperimentale | 0,0443 | 1628,7 | 164,5 | |
+| | | modello | 0,0366 (−17 %) | 1523,9 | 163,3 | sì |
+| #29 | 0,31 | sperimentale | 0,0429 | 1259,4 | 184,6 | |
+| | | modello | 0,0143 (−67 %) | 1067,4 | 155,3 | no (+0,27 kg di massa) |
+
+A FR 0,31 il modello non può dare un risultato corretto, per tre motivi:
+
+1. **Non può contenere così poca acqua.** La massa obiettivo è 7,75 kg. Il tratto orizzontale del downcomer e il downcomer B da soli contengono circa 5,3 kg di liquido, e alle condizioni misurate il modello conterrebbe in tutto 10,3 kg. Nel modello ogni tubo è sempre pieno di fluido che scorre, quindi non può esserci un pelo libero con vapore sopra (nel downcomer o nel condensatore). Per far quadrare la massa, il risolutore abbassa la portata fino a vaporizzare tutto: esce vapore surriscaldato dal generatore di vapore e il condensatore non riesce a condensarlo tutto. Il risultato non ha senso fisico.
+2. **La prova non è stazionaria.** Il file la segnala come "SWINGING": le cadute di pressione nel generatore di vapore oscillano con deviazioni standard paragonabili alle medie, e la pressione d'ingresso oscilla di ±17 kPa.
+3. **L'acqua entra quasi bollente.** All'ingresso del generatore di vapore è 5,5 K sotto la saturazione, contro i 38 K della prova #03, quindi il punto d'inizio dell'ebollizione è molto sensibile a piccoli errori.
+
+Per rappresentare questa prova servirebbero almeno un livello libero nel downcomer o nel condensatore e, per le oscillazioni, un modello transitorio.
+
 ## Scelte di modellazione mantenute
 
 - **Tratti trascurati**: il modello non include il collettore superiore (D 0,0381 m, L 1,1 m), i gomiti dopo il condensatore (3 m) né i gomiti con valvola prima dell'ingresso (2,1 m). È una scelta voluta: sono tratti costosi da modellare e con un contributo piccolo. Insieme valgono circa 3 L, contro i 24,2 L del modello.
