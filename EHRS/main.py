@@ -70,13 +70,13 @@ def solve_full_loop(x):
     res_dwn_a = model_vertical_downcomer_a(res_cond)
 
     # 12. Elbow 3
-    out_11 = model_generic_elbow(res_dwn_a, L=0.2, Angle=90.0, name="Elbow 3" )
+    out_11 = model_generic_elbow(res_dwn_a, L=0.2, Angle=-90.0, name="Elbow 3" )
     
     # 13. HORIZONTAL DOWNCOMER
     res_dwn_h = model_horizontal_downcomer(out_11)
 
     # 14. Elbow 4
-    out_12 = model_generic_elbow(res_dwn_h, L=0.2, Angle=90.0, name="Elbow 4" )
+    out_12 = model_generic_elbow(res_dwn_h, L=0.2, Angle=-90.0, name="Elbow 4" )
     
     # 15. DOWNCOMER B
     res_dwn_b = model_vertical_downcomer_b(out_12)
@@ -112,7 +112,10 @@ if __name__ == "__main__":
     # Run optimization with PRINT_REPORT = False (default is True in config, so let's temporarily set it to False)
     config.PRINT_REPORT = False
     
-    res = least_squares(solve_full_loop, x0, bounds=([0.001, 1e5, 1e5], [1.0, 50e5, 3000e3]), verbose=2, ftol=1e-4)
+    res = least_squares(solve_full_loop, x0, bounds=([0.001, 1e5, 1e5], [1.0, 50e5, 3000e3]), verbose=2,
+                        ftol=1e-10, xtol=1e-10, gtol=1e-10,
+                        x_scale=[0.01, 1e5, 1e4],  # typical magnitudes of m_dot, P, h
+                        diff_step=1e-6, max_nfev=200)
     
     print("\nOptimization Finished.")
     print("Success:", res.success)
@@ -130,3 +133,15 @@ if __name__ == "__main__":
     print(f"Residual P: {residuals[0]:.8f} kPa")
     print(f"Residual h: {residuals[1]:.8f} kJ/kg")
     print(f"Residual M: {residuals[2]/10:.8f} kg")
+
+    # least_squares returns a minimum of the residual norm, which is a loop
+    # solution only if every residual actually vanishes.
+    TOL_P_kPa, TOL_h_kJ, TOL_M_kg = 0.01, 0.01, 0.001
+    closed = (abs(residuals[0]) < TOL_P_kPa and abs(residuals[1]) < TOL_h_kJ
+              and abs(residuals[2] / 10) < TOL_M_kg)
+    if closed:
+        print("Loop closure: OK")
+    else:
+        print("WARNING: loop NOT closed - the state above is a least-squares compromise,")
+        print("         not a steady-state solution (tolerances: "
+              f"{TOL_P_kPa} kPa, {TOL_h_kJ} kJ/kg, {TOL_M_kg} kg).")
